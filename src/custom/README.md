@@ -7,12 +7,12 @@
 
 `bootstrap.ts`，被 `src/main.tsx` 第一行 import，在 React 挂载之前执行。
 
-它按顺序做四件事（全部幂等、失败可降级）：
+它按顺序做这些事（全部幂等、失败可降级）：
 
-1. 读 `/api/config`（800 ms 超时；失败 → 直连模式）。
+1. 同步读取服务端注入的 `__FRAGO_BOOT__`（没有时再读 `/api/config`，800 ms 超时；失败 → 直连模式）。
 2. 安装 fetch 拦截器。
 3. 托管模式下设哨兵 Key，避免上游弹"输入 API Key"。
-4. 启动云同步（等 `useChatStore` ready 后拉取）。
+4. `syncEnabled` 时启动云同步（等 `useChatStore` ready 后拉取）。
 
 ## 目录
 
@@ -20,14 +20,18 @@
 custom/
 ├─ bootstrap.ts          # 入口：编排上面四步，不写业务
 ├─ config.ts             # /api/config 缓存与超时
+├─ debug.ts              # frago:debug 开关
 ├─ api/
-│  ├─ fetch-interceptor.ts
-│  └─ backend.ts         # /api/sync 等自有接口的客户端
+│  ├─ fetch-interceptor.ts # 只改写发往 api.deepseek.com 的请求
+│  └─ backend.ts         # /api/sync 客户端与类型
 ├─ sync/
+│  ├─ index.ts           # startSync 入口（全局幂等）
 │  ├─ device.ts          # deviceId
-│  ├─ store-bridge.ts    # 订阅 useChatStore，脏检测
-│  ├─ queue.ts           # 防抖、退避、批量
-│  └─ pull.ts            # 拉取、合并、写回
+│  ├─ persistence.ts     # 游标、known、墓碑的本地持久化
+│  ├─ store-bridge.ts    # 订阅 useChatStore，发现变更与删除
+│  ├─ queue.ts           # 批量上限与重试退避
+│  ├─ pull.ts            # 远端解析与合并判定
+│  └─ engine.ts          # 首轮同步、增量拉取、推送队列、写回
 └─ components/           # 新增 UI（同步状态点、管理入口…）
 ```
 
@@ -40,7 +44,15 @@ custom/
 4. **不引入新依赖**。需要新库先写进 `docs/memo.md` 的依赖清单并说明理由。
 5. **样式**用 CSS Modules（`*.module.css`），颜色取 `src/app/theme.css` 的变量。
 6. **调试**统一用 `localStorage['frago:debug'] = '1'`，不要留 `console.log`。
-7. **不碰存储键**：`chat-demo` / `chat-demo:*` 是用户数据的锚点。
+7. **不碰存储键**：`chat-demo` / `chat-demo:*` 是用户数据的锚点；新增同步元数据用 `frago:*`。
+
+## 云同步要点
+
+- `known` 记录已知的服务端版本（`updatedAt` + `title` + `deviceId`），游标/墓碑存在 localStorage，服务端内容仍在 IndexedDB。
+- 上游重命名不改变 `session.updatedAt`，所以同步层发现"同时间戳、不同标题"时会通过官方 `db.saveSession` + `setState` 把 `updatedAt` 抬高一次，再推给服务端。
+- 生成中的会话不参与推送与合并；远端更新先暂存，等流结束后再处理；游标会退回到未处理项之前，避免漏更新。
+- 删除在本地先落墓碑并持久化，服务端确认后清除；收到远端墓碑时用官方 `db.deleteSession` 写回。
+- 本地变更与远端冲突按 `updatedAt` 比较，相同时间戳用 `deviceId` 字典序兜底。
 
 ## 与上游的时序
 

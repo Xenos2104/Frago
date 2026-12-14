@@ -34,3 +34,22 @@ jobs:
             ghcr.io/xenos2104/frago:${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  smoke:
+    needs: publish
+    runs-on: ubuntu-latest
+    steps:
+      - name: Start published image
+        run: docker run -d --name frago -p 8080:80 ghcr.io/xenos2104/frago:latest
+
+      - name: Wait for the Frago page
+        run: |
+          for i in $(seq 1 20); do
+            if curl -fsS http://localhost:8080/ | grep -q '<title>Frago</title>'; then
+              echo "Frago page is served"
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs frago
+          exit 1

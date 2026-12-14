@@ -12,9 +12,21 @@ RUN corepack pnpm install --frozen-lockfile
 COPY . .
 RUN NODE_ENV=production corepack pnpm exec rspack build -c rspack.config.ts
 
-FROM nginx:1.30-alpine
+WORKDIR /app/server
+RUN corepack pnpm install --prod --frozen-lockfile
 
-COPY nginx.conf /etc/nginx/conf.d/default.conf
-COPY --from=build /app/dist /usr/share/nginx/html
+FROM node:24-alpine AS runner
 
-EXPOSE 80
+WORKDIR /app
+ENV NODE_ENV=production \
+    PORT=8787 \
+    HOST=0.0.0.0 \
+    FRAGO_WEB_DIR=/app/web \
+    FRAGO_DATA_DIR=/data
+
+COPY --from=build /app/dist /app/web
+COPY --from=build /app/server /app/server
+
+WORKDIR /app/server
+EXPOSE 8787
+CMD ["node", "src/index.ts"]
